@@ -18,9 +18,3 @@ runs/
 # Conda / Virtual environments
 .venv/
 venv/
-
-# Large connectome exports (keep .gitkeep)
-data/connectome/*.csv
-data/connectome/*.npy
-data/connectome/*.npz
-data/connectome/*.parquet
