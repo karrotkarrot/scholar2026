@@ -1,0 +1,26 @@
+# Secrets & local environment
+.env
+.env.local
+
+# Obsidian workspace & trash
+.obsidian/
+.trash/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+
+# Training outputs
+runs/
+
+# Conda / Virtual environments
+.venv/
+venv/
+
+# Large connectome exports (keep .gitkeep)
+data/connectome/*.csv
+data/connectome/*.npy
+data/connectome/*.npz
+data/connectome/*.parquet

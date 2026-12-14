@@ -1,0 +1,435 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Drosophila SNN Drone — Live 3D Trajectory & Brain HUD</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: #0b0f17;
+      color: #e2e8f0;
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      display: flex;
+      height: 100vh;
+      overflow: hidden;
+    }
+    #viewport { flex: 1; position: relative; }
+    #overlay-title {
+      position: absolute; top: 14px; left: 16px;
+      background: rgba(15, 23, 42, 0.78);
+      border: 1px solid #334155;
+      padding: 8px 14px; border-radius: 8px;
+      pointer-events: none;
+    }
+    #overlay-title h1 { font-size: 15px; font-weight: 600; color: #38bdf8; }
+    #overlay-title p { font-size: 12px; color: #94a3b8; margin-top: 2px; }
+    #legend {
+      position: absolute; bottom: 14px; left: 16px;
+      background: rgba(15, 23, 42, 0.78);
+      border: 1px solid #334155;
+      padding: 8px 12px; border-radius: 8px; font-size: 12px;
+      display: flex; gap: 14px; pointer-events: none;
+    }
+    .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 5px; }
+
+    #sidebar {
+      width: 360px;
+      background: #111827;
+      border-left: 1px solid #1e293b;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      overflow-y: auto;
+    }
+    .card {
+      background: #1e293b;
+      border: 1px solid #334155;
+      border-radius: 10px;
+      padding: 12px;
+    }
+    .card h2 {
+      font-size: 12px; text-transform: uppercase; letter-spacing: 0.06em;
+      color: #94a3b8; margin-bottom: 10px;
+      display: flex; justify-content: space-between; align-items: center;
+    }
+    #fpv-wrap { position: relative; width: 100%; aspect-ratio: 16/12; background: #000; border-radius: 6px; overflow: hidden; border: 2px solid #334155; }
+    #fpv-wrap.saccade { border-color: #ef4444; box-shadow: 0 0 12px rgba(239,68,68,0.6); }
+    #fpv { width: 100%; height: 100%; image-rendering: pixelated; }
+
+    .badge {
+      font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 999px;
+      background: #0284c7; color: #fff;
+    }
+    .badge.saccade { background: #dc2626; }
+    .badge.latch { background: #d97706; }
+    .badge.search { background: #475569; }
+
+    .stat-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; font-size: 13px; }
+    .stat { background: #0f172a; padding: 8px; border-radius: 6px; }
+    .stat span { display: block; font-size: 11px; color: #94a3b8; }
+    .stat strong { font-size: 16px; color: #f8fafc; }
+
+    .bar-row { margin-bottom: 8px; font-size: 12px; }
+    .bar-label { display: flex; justify-content: space-between; margin-bottom: 3px; color: #cbd5e1; }
+    .bar-bg { height: 8px; background: #0f172a; border-radius: 4px; overflow: hidden; }
+    .bar-fill { height: 100%; transition: width 0.05s linear; }
+
+    .btn-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    button {
+      background: #334155; color: #f1f5f9; border: 1px solid #475569;
+      padding: 8px 10px; border-radius: 6px; font-size: 12px; font-weight: 600;
+      cursor: pointer;
+    }
+    button:hover { background: #475569; }
+    button.active { background: #0284c7; border-color: #38bdf8; }
+  </style>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.164.1/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.164.1/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div id="viewport">
+    <div id="overlay-title">
+      <h1>Drosophila Connectome SNN — 3D Flight Visualizer</h1>
+      <p id="conn-status">Connecting to ws://localhost:8765 ...</p>
+    </div>
+    <div id="legend">
+      <span><i class="dot" style="background:#38bdf8"></i>Normal / Fixation</span>
+      <span><i class="dot" style="background:#f97316"></i>LPLC2 Saccade Turn</span>
+      <span><i class="dot" style="background:#22c55e"></i>Active Hoop</span>
+      <span><i class="dot" style="background:#64748b"></i>Past Episode Trail</span>
+    </div>
+  </div>
+
+  <div id="sidebar">
+    <div class="card">
+      <h2>
+        <span>1st-Person Optic Lobe (12×16)</span>
+        <span id="mode-badge" class="badge">INIT</span>
+      </h2>
+      <div id="fpv-wrap"><canvas id="fpv" width="16" height="12"></canvas></div>
+    </div>
+
+    <div class="card">
+      <h2>Flight & Episode Telemetry</h2>
+      <div class="stat-grid">
+        <div class="stat"><span>Episode</span><strong id="st-ep">0</strong></div>
+        <div class="stat"><span>Hoops Passed</span><strong id="st-hoops">0 / 5</strong></div>
+        <div class="stat"><span>Total Reward</span><strong id="st-rew">0.00</strong></div>
+        <div class="stat"><span>CX Spike Rate</span><strong id="st-spk">0.000</strong></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Central Complex & Neuromodulation</h2>
+      <div class="bar-row">
+        <div class="bar-label"><span>PFL3 Left (Steer L)</span><span id="val-pfl-l">0.00</span></div>
+        <div class="bar-bg"><div id="bar-pfl-l" class="bar-fill" style="width:0%;background:#38bdf8"></div></div>
+      </div>
+      <div class="bar-row">
+        <div class="bar-label"><span>PFL3 Right (Steer R)</span><span id="val-pfl-r">0.00</span></div>
+        <div class="bar-bg"><div id="bar-pfl-r" class="bar-fill" style="width:0%;background:#a855f7"></div></div>
+      </div>
+      <div class="bar-row">
+        <div class="bar-label"><span>Forward Speed</span><span id="val-fwd">0.00</span></div>
+        <div class="bar-bg"><div id="bar-fwd" class="bar-fill" style="width:0%;background:#22c55e"></div></div>
+      </div>
+      <div class="bar-row">
+        <div class="bar-label"><span>Dopamine (DA)</span><span id="val-da">0.00</span></div>
+        <div class="bar-bg"><div id="bar-da" class="bar-fill" style="width:0%;background:#eab308"></div></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Controls</h2>
+      <div class="btn-grid">
+        <button id="btn-play" class="active">Pause</button>
+        <button id="btn-reset">Reset Episode</button>
+        <button id="btn-learn" class="active">R-STDP: ON</button>
+        <button id="btn-cam">Cam: Orbit</button>
+        <button id="btn-speed">Speed: 1x</button>
+        <button id="btn-clear">Clear Trails</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+    // Coordinate mapping: sim (x, y, z) -> Three.js (x, z_up, -y) so +y is forward into screen
+    const to3D = (x, y, z = 0) => new THREE.Vector3(x, z, -y);
+
+    const container = document.getElementById('viewport');
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x0b0f17);
+
+    const camera = new THREE.PerspectiveCamera(55, container.clientWidth / container.clientHeight, 0.1, 100);
+    camera.position.set(2.25, 6.2, 3.2);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setSize(container.clientWidth, container.clientHeight);
+    renderer.setPixelRatio(window.devicePixelRatio);
+    container.appendChild(renderer.domElement);
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.target.set(2.25, 0.7, -3.75);
+    controls.update();
+
+    scene.add(new THREE.AmbientLight(0xffffff, 0.75));
+    const dirLight = new THREE.DirectionalLight(0xffffff, 0.8);
+    dirLight.position.set(5, 10, 5);
+    scene.add(dirLight);
+
+    // Classroom floor grid (4.5m x 7.5m)
+    const floorGeo = new THREE.PlaneGeometry(4.5, 7.5);
+    const floorMat = new THREE.MeshStandardMaterial({ color: 0x162032, side: THREE.DoubleSide });
+    const floor = new THREE.Mesh(floorGeo, floorMat);
+    floor.rotation.x = -Math.PI / 2;
+    floor.position.set(2.25, 0, -3.75);
+    scene.add(floor);
+
+    const grid = new THREE.GridHelper(10, 20, 0x334155, 0x1e293b);
+    grid.position.set(2.25, 0.005, -3.75);
+    scene.add(grid);
+
+    // Drone mesh
+    const drone = new THREE.Group();
+    const body = new THREE.Mesh(
+      new THREE.BoxGeometry(0.18, 0.05, 0.18),
+      new THREE.MeshStandardMaterial({ color: 0x38bdf8 })
+    );
+    const nose = new THREE.Mesh(
+      new THREE.ConeGeometry(0.06, 0.14, 8),
+      new THREE.MeshStandardMaterial({ color: 0xfacc15 })
+    );
+    nose.rotation.x = -Math.PI / 2;
+    nose.position.z = -0.14;
+    drone.add(body, nose);
+    scene.add(drone);
+
+    let wallMeshes = [];
+    let hoopMeshes = [];
+    let activeTrailPts = [];
+    let activeTrailColors = [];
+    let activeTrailLine = null;
+    let archivedTrails = [];
+    let camMode = 'orbit'; // orbit | chase | top
+    let playing = true;
+    let learning = true;
+    const speeds = [0.5, 1, 2, 4];
+    let speedIdx = 1;
+
+    function buildCourse(walls, hoops) {
+      wallMeshes.forEach(m => scene.remove(m));
+      hoopMeshes.forEach(m => scene.remove(m));
+      wallMeshes = [];
+      hoopMeshes = [];
+
+      const wallMat = new THREE.MeshStandardMaterial({
+        color: 0x475569, transparent: true, opacity: 0.42, side: THREE.DoubleSide
+      });
+      walls.forEach(([x1, y1, x2, y2]) => {
+        const len = Math.hypot(x2 - x1, y2 - y1);
+        const h = 2.0;
+        const mesh = new THREE.Mesh(new THREE.BoxGeometry(len, h, 0.06), wallMat);
+        const mid = to3D((x1 + x2) / 2, (y1 + y2) / 2, h / 2);
+        mesh.position.copy(mid);
+        mesh.rotation.y = Math.atan2(y2 - y1, x2 - x1);
+        scene.add(mesh);
+        wallMeshes.push(mesh);
+      });
+
+      hoops.forEach((hp) => {
+        const radius = hp.width * 0.5;
+        const torus = new THREE.Mesh(
+          new THREE.TorusGeometry(radius, 0.045, 10, 28),
+          new THREE.MeshStandardMaterial({ color: 0x3b82f6 })
+        );
+        torus.position.copy(to3D(hp.cx, hp.cy, 0.85));
+        torus.rotation.y = Math.atan2(-hp.nx, hp.ny);
+        scene.add(torus);
+        hoopMeshes.push(torus);
+      });
+    }
+
+    function updateTrail(x, y, z, isSaccade) {
+      activeTrailPts.push(to3D(x, y, z));
+      const c = isSaccade ? new THREE.Color(0xf97316) : new THREE.Color(0x38bdf8);
+      activeTrailColors.push(c.r, c.g, c.b);
+
+      if (activeTrailLine) scene.remove(activeTrailLine);
+      const geo = new THREE.BufferGeometry().setFromPoints(activeTrailPts);
+      geo.setAttribute('color', new THREE.Float32BufferAttribute(activeTrailColors, 3));
+      activeTrailLine = new THREE.Line(geo, new THREE.LineBasicMaterial({ vertexColors: true }));
+      scene.add(activeTrailLine);
+    }
+
+    function archiveCurrentTrail() {
+      if (activeTrailPts.length > 1) {
+        const geo = new THREE.BufferGeometry().setFromPoints(activeTrailPts);
+        const line = new THREE.Line(
+          geo,
+          new THREE.LineBasicMaterial({ color: 0x64748b, transparent: true, opacity: 0.45 })
+        );
+        scene.add(line);
+        archivedTrails.push(line);
+      }
+      if (activeTrailLine) scene.remove(activeTrailLine);
+      activeTrailLine = null;
+      activeTrailPts = [];
+      activeTrailColors = [];
+    }
+
+    const fpvCtx = document.getElementById('fpv').getContext('2d');
+    const fpvWrap = document.getElementById('fpv-wrap');
+    function drawFPV(gray, mask, hoopDx, hoopVisible) {
+      const h = gray.length, w = gray[0].length;
+      const img = fpvCtx.createImageData(w, h);
+      for (let r = 0; r < h; r++) {
+        for (let c = 0; c < w; c++) {
+          const i = (r * w + c) * 4;
+          const g = gray[r][c];
+          if (mask[r][c] > 0) {
+            img.data[i] = 34; img.data[i + 1] = 220; img.data[i + 2] = 94;
+          } else {
+            img.data[i] = g; img.data[i + 1] = g; img.data[i + 2] = g;
+          }
+          img.data[i + 3] = 255;
+        }
+      }
+      fpvCtx.putImageData(img, 0, 0);
+      if (hoopVisible) {
+        const cx = ((hoopDx + 1) * 0.5) * w;
+        fpvCtx.strokeStyle = '#facc15';
+        fpvCtx.beginPath();
+        fpvCtx.moveTo(cx, 0); fpvCtx.lineTo(cx, h);
+        fpvCtx.stroke();
+      }
+    }
+
+    // WebSocket connection
+    const ws = new WebSocket(`ws://${location.hostname || 'localhost'}:8765`);
+    const statusEl = document.getElementById('conn-status');
+    ws.onopen = () => { statusEl.textContent = 'Connected (Live SNN Stream)'; };
+    ws.onclose = () => { statusEl.textContent = 'Disconnected'; };
+
+    ws.onmessage = (ev) => {
+      const msg = JSON.parse(ev.data);
+      if (msg.type === 'init') {
+        buildCourse(msg.walls, msg.hoops);
+      } else if (msg.type === 'episode_reset') {
+        archiveCurrentTrail();
+        document.getElementById('st-ep').textContent = msg.episode;
+      } else if (msg.type === 'step') {
+        drone.position.copy(to3D(msg.x, msg.y, msg.z));
+        drone.rotation.y = msg.theta - Math.PI / 2;
+        updateTrail(msg.x, msg.y, msg.z, msg.saccade);
+
+        const cds = msg.hoop_cooldowns || [];
+        hoopMeshes.forEach((m, i) => {
+          if (i === msg.hoop_idx) m.material.color.setHex(0x22c55e);
+          else if (cds[i]) m.material.color.setHex(0x475569);
+          else m.material.color.setHex(0x3b82f6);
+        });
+
+        if (camMode === 'chase') {
+          const back = to3D(
+            msg.x - Math.cos(msg.theta) * 1.4,
+            msg.y - Math.sin(msg.theta) * 1.4,
+            msg.z + 0.75
+          );
+          camera.position.lerp(back, 0.25);
+          controls.target.lerp(to3D(msg.x, msg.y, msg.z), 0.3);
+          controls.update();
+        }
+
+        drawFPV(msg.gray, msg.hoop_mask, msg.hoop_dx, msg.hoop_visible);
+        fpvWrap.classList.toggle('saccade', msg.saccade);
+
+        const badge = document.getElementById('mode-badge');
+        if (msg.saccade) { badge.textContent = 'SACCADE'; badge.className = 'badge saccade'; }
+        else if (msg.blind_latch) { badge.textContent = 'LATCH'; badge.className = 'badge latch'; }
+        else if (msg.hoop_visible) { badge.textContent = 'FIXATION'; badge.className = 'badge'; }
+        else { badge.textContent = 'SEARCH'; badge.className = 'badge search'; }
+
+        document.getElementById('st-ep').textContent = msg.episode;
+        document.getElementById('st-hoops').textContent = `${msg.hoops_passed}`;
+        document.getElementById('st-rew').textContent = msg.total_reward.toFixed(2);
+        document.getElementById('st-spk').textContent = msg.spike_rate.toFixed(3);
+
+        document.getElementById('val-pfl-l').textContent = msg.pfl3_l.toFixed(2);
+        document.getElementById('bar-pfl-l').style.width = `${Math.min(100, msg.pfl3_l * 100)}%`;
+        document.getElementById('val-pfl-r').textContent = msg.pfl3_r.toFixed(2);
+        document.getElementById('bar-pfl-r').style.width = `${Math.min(100, msg.pfl3_r * 100)}%`;
+        document.getElementById('val-fwd').textContent = msg.forward_cmd.toFixed(2);
+        document.getElementById('bar-fwd').style.width = `${Math.min(100, msg.forward_cmd * 100)}%`;
+        document.getElementById('val-da').textContent = msg.dopamine.toFixed(2);
+        document.getElementById('bar-da').style.width = `${Math.min(100, Math.max(0, msg.dopamine) * 15)}%`;
+      }
+    };
+
+    // UI Controls
+    const btnPlay = document.getElementById('btn-play');
+    btnPlay.onclick = () => {
+      playing = !playing;
+      btnPlay.textContent = playing ? 'Pause' : 'Play';
+      btnPlay.classList.toggle('active', playing);
+      ws.send(JSON.stringify({ cmd: playing ? 'play' : 'pause' }));
+    };
+    document.getElementById('btn-reset').onclick = () => ws.send(JSON.stringify({ cmd: 'reset' }));
+    const btnLearn = document.getElementById('btn-learn');
+    btnLearn.onclick = () => {
+      learning = !learning;
+      btnLearn.textContent = `R-STDP: ${learning ? 'ON' : 'OFF'}`;
+      btnLearn.classList.toggle('active', learning);
+      ws.send(JSON.stringify({ cmd: 'set_learn', value: learning }));
+    };
+    const btnCam = document.getElementById('btn-cam');
+    btnCam.onclick = () => {
+      if (camMode === 'orbit') { camMode = 'chase'; btnCam.textContent = 'Cam: Chase'; }
+      else if (camMode === 'chase') {
+        camMode = 'top'; btnCam.textContent = 'Cam: Top';
+        camera.position.set(2.25, 9.5, -3.75);
+        controls.target.set(2.25, 0, -3.75);
+        controls.update();
+      } else {
+        camMode = 'orbit'; btnCam.textContent = 'Cam: Orbit';
+        camera.position.set(2.25, 6.2, 3.2);
+        controls.target.set(2.25, 0.7, -3.75);
+        controls.update();
+      }
+    };
+    const btnSpeed = document.getElementById('btn-speed');
+    btnSpeed.onclick = () => {
+      speedIdx = (speedIdx + 1) % speeds.length;
+      const sp = speeds[speedIdx];
+      btnSpeed.textContent = `Speed: ${sp}x`;
+      ws.send(JSON.stringify({ cmd: 'set_speed', value: sp }));
+    };
+    document.getElementById('btn-clear').onclick = () => {
+      archivedTrails.forEach(l => scene.remove(l));
+      archivedTrails = [];
+    };
+
+    window.addEventListener('resize', () => {
+      camera.aspect = container.clientWidth / container.clientHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(container.clientWidth, container.clientHeight);
+    });
+
+    function animate() {
+      requestAnimationFrame(animate);
+      renderer.render(scene, camera);
+    }
+    animate();
+  </script>
+</body>
+</html>
