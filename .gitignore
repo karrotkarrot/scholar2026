@@ -6,6 +6,10 @@
 .obsidian/
 .trash/
 
+# Reference PDFs & planning notes (keep local only)
+주요/
+documents/
+
 # Python
 __pycache__/
 *.py[cod]
@@ -18,3 +22,7 @@ runs/
 # Conda / Virtual environments
 .venv/
 venv/
+
+# Documents, etc.
+documents/
+주요/
